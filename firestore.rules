@@ -1,0 +1,624 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidAccessCodeId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 48 && id.matches('^[A-Z0-9][A-Z0-9_\\-]{2,47}$');
+    }
+
+    function isValidSha256HexId(id) {
+      return id is string && id.size() == 64 && id.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidCaptureToken(id) {
+      return id is string && id.size() >= 24 && id.size() <= 96 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Sole Master Admin: verified Google Sign-In for illuld76@gmail.com ONLY
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'illuld76@gmail.com';
+    }
+
+    function accessCodeDoc(codeId) {
+      return get(/databases/$(database)/documents/access_codes/$(codeId)).data;
+    }
+
+    function hasActiveAccessCode(codeId) {
+      return isValidAccessCodeId(codeId) &&
+        exists(/databases/$(database)/documents/access_codes/$(codeId)) &&
+        accessCodeDoc(codeId).active == true;
+    }
+
+    function accessCodeSeatId(codeId) {
+      return 'seatId' in accessCodeDoc(codeId) &&
+        accessCodeDoc(codeId).seatId is string &&
+        accessCodeDoc(codeId).seatId.size() >= 1
+        ? accessCodeDoc(codeId).seatId
+        : codeId;
+    }
+
+    function clinicianDoc() {
+      return get(/databases/$(database)/documents/clinicians/$(request.auth.uid)).data;
+    }
+
+    function isActiveClinician() {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/clinicians/$(request.auth.uid)) &&
+        clinicianDoc().role == 'clinician' &&
+        clinicianDoc().status == 'active' &&
+        hasActiveAccessCode(clinicianDoc().accessCodeId)
+      );
+    }
+
+    function clinicianOwnerScope() {
+      return 'seatId' in clinicianDoc() &&
+        clinicianDoc().seatId is string &&
+        clinicianDoc().seatId.size() >= 1
+        ? clinicianDoc().seatId
+        : clinicianDoc().accessCodeId;
+    }
+
+    function seatMaxCases() {
+      return 'maxCases' in accessCodeDoc(clinicianDoc().accessCodeId) &&
+        accessCodeDoc(clinicianDoc().accessCodeId).maxCases is int &&
+        accessCodeDoc(clinicianDoc().accessCodeId).maxCases > 0
+        ? accessCodeDoc(clinicianDoc().accessCodeId).maxCases
+        : 0;
+    }
+
+    function seatMaxSessionsPerCase() {
+      return 'maxSessionsPerCase' in accessCodeDoc(clinicianDoc().accessCodeId) &&
+        accessCodeDoc(clinicianDoc().accessCodeId).maxSessionsPerCase is int &&
+        accessCodeDoc(clinicianDoc().accessCodeId).maxSessionsPerCase > 0
+        ? accessCodeDoc(clinicianDoc().accessCodeId).maxSessionsPerCase
+        : 0;
+    }
+
+    // Default LOCKED for associate seats unless Master Admin explicitly sets lockApprovedPhotos: false
+    function isSeatPhotoLocked() {
+      return !('lockApprovedPhotos' in accessCodeDoc(clinicianDoc().accessCodeId)) ||
+        accessCodeDoc(clinicianDoc().accessCodeId).lockApprovedPhotos == true;
+    }
+
+    function caseOwnedByUser(caseId) {
+      return exists(/databases/$(database)/documents/cases/$(caseId)) && (
+        isAdmin() ||
+        get(/databases/$(database)/documents/cases/$(caseId)).data.ownerUid == clinicianOwnerScope()
+      );
+    }
+
+    function seatQuotaAllowsNewCase() {
+      return seatMaxCases() == 0 || (
+        existsAfter(/databases/$(database)/documents/seat_quotas/$(clinicianOwnerScope())) &&
+        getAfter(/databases/$(database)/documents/seat_quotas/$(clinicianOwnerScope())).data.casesCreatedCount <= seatMaxCases() &&
+        (
+          !exists(/databases/$(database)/documents/seat_quotas/$(clinicianOwnerScope()))
+            ? getAfter(/databases/$(database)/documents/seat_quotas/$(clinicianOwnerScope())).data.casesCreatedCount == 1
+            : getAfter(/databases/$(database)/documents/seat_quotas/$(clinicianOwnerScope())).data.casesCreatedCount ==
+              get(/databases/$(database)/documents/seat_quotas/$(clinicianOwnerScope())).data.casesCreatedCount + 1
+        )
+      );
+    }
+
+    function caseSessionsBefore(caseId) {
+      return 'sessionsCreatedCount' in get(/databases/$(database)/documents/cases/$(caseId)).data &&
+        get(/databases/$(database)/documents/cases/$(caseId)).data.sessionsCreatedCount is int
+        ? get(/databases/$(database)/documents/cases/$(caseId)).data.sessionsCreatedCount
+        : 0;
+    }
+
+    function seatQuotaAllowsNewScenario(caseId) {
+      return seatMaxSessionsPerCase() == 0 || (
+        existsAfter(/databases/$(database)/documents/cases/$(caseId)) &&
+        'sessionsCreatedCount' in getAfter(/databases/$(database)/documents/cases/$(caseId)).data &&
+        getAfter(/databases/$(database)/documents/cases/$(caseId)).data.sessionsCreatedCount == caseSessionsBefore(caseId) + 1 &&
+        getAfter(/databases/$(database)/documents/cases/$(caseId)).data.sessionsCreatedCount <= seatMaxSessionsPerCase()
+      );
+    }
+
+    // --- Validation Blueprints (Validation Synchronicity with firebase-blueprint.json) ---
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'displayName', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'displayName', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAccessCode(data, codeId) {
+      return data.keys().hasAll([
+          'code', 'doctorName', 'clinicRole', 'notes', 'active',
+          'assignedUid', 'assignedEmail', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'seatId', 'doctorName', 'clinicRole', 'notes', 'active',
+          'maxCases', 'maxSessionsPerCase', 'lockApprovedPhotos',
+          'assignedUid', 'assignedEmail', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.code is string && data.code == codeId && isValidAccessCodeId(data.code) &&
+        (!('seatId' in data) || (data.seatId is string && isValidId(data.seatId))) &&
+        data.doctorName is string && data.doctorName.size() >= 1 && data.doctorName.size() <= 80 &&
+        data.clinicRole is string && data.clinicRole in ['clinician', 'admin'] &&
+        data.notes is string && data.notes.size() <= 240 &&
+        data.active is bool &&
+        (!('maxCases' in data) || (data.maxCases is int && data.maxCases >= 0 && data.maxCases <= 10000)) &&
+        (!('maxSessionsPerCase' in data) || (data.maxSessionsPerCase is int && data.maxSessionsPerCase >= 0 && data.maxSessionsPerCase <= 500)) &&
+        (!('lockApprovedPhotos' in data) || data.lockApprovedPhotos is bool) &&
+        data.assignedUid is string && data.assignedUid.size() <= 128 &&
+        data.assignedEmail is string && data.assignedEmail.size() <= 120 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClinician(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'accessCodeId',
+          'role', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'accessCodeId', 'seatId',
+          'role', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == uid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() <= 120 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.accessCodeId is string && isValidAccessCodeId(data.accessCodeId) &&
+        (!('seatId' in data) || (data.seatId is string && isValidId(data.seatId))) &&
+        data.role is string && data.role == 'clinician' &&
+        data.status is string && data.status in ['active', 'revoked'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSeatQuota(data, seatId) {
+      return data.keys().hasAll([
+          'seatId', 'casesCreatedCount', 'maxCases', 'maxSessionsPerCase', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'seatId', 'casesCreatedCount', 'maxCases', 'maxSessionsPerCase', 'updatedAt'
+        ]) &&
+        data.seatId is string && data.seatId == seatId && isValidId(data.seatId) &&
+        data.casesCreatedCount is int && data.casesCreatedCount >= 0 && data.casesCreatedCount <= 100000 &&
+        data.maxCases is int && data.maxCases >= 0 && data.maxCases <= 10000 &&
+        data.maxSessionsPerCase is int && data.maxSessionsPerCase >= 0 && data.maxSessionsPerCase <= 500 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCase(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'ownerName', 'caseNumber', 'patientName', 'age', 'sex',
+          'malocclusionClass', 'chiefComplaint', 'notes', 'thumbnailDataUrl',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'ownerName', 'caseNumber', 'patientName', 'age', 'sex',
+          'malocclusionClass', 'chiefComplaint', 'notes', 'thumbnailDataUrl',
+          'status', 'sessionsCreatedCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+        data.caseNumber is string && data.caseNumber.size() >= 1 && data.caseNumber.size() <= 40 &&
+        data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 80 &&
+        data.age is string && data.age.size() <= 16 &&
+        data.sex is string && data.sex in ['Female', 'Male', 'Other', ''] &&
+        data.malocclusionClass is string && data.malocclusionClass.size() <= 48 &&
+        data.chiefComplaint is string && data.chiefComplaint.size() <= 280 &&
+        data.notes is string && data.notes.size() <= 2000 &&
+        data.thumbnailDataUrl is string && data.thumbnailDataUrl.size() <= 90000 &&
+        data.status is string && data.status in ['active', 'archived'] &&
+        (!('sessionsCreatedCount' in data) || (data.sessionsCreatedCount is int && data.sessionsCreatedCount >= 0 && data.sessionsCreatedCount <= 10000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCaseAsset(data, caseId) {
+      return data.keys().hasAll([
+          'caseId', 'ownerUid', 'assetType', 'dataUrl', 'width', 'height', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'caseId', 'ownerUid', 'assetType', 'dataUrl', 'width', 'height', 'updatedAt'
+        ]) &&
+        data.caseId is string && data.caseId == caseId &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.assetType is string && data.assetType in [
+          'occlusal_upper', 'occlusal_lower', 'frontal_smile', 'profile_photo', 'freelab_image', 'ceph_xray'
+        ] &&
+        data.dataUrl is string && data.dataUrl.size() <= 650000 &&
+        data.width is number && data.width >= 1 && data.width <= 2048 &&
+        data.height is number && data.height >= 1 && data.height <= 2048 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidScenario(data, caseId) {
+      return data.keys().hasAll([
+          'caseId', 'ownerUid', 'name', 'moduleType', 'payload', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'caseId', 'ownerUid', 'name', 'moduleType', 'payload', 'createdAt', 'updatedAt'
+        ]) &&
+        data.caseId is string && data.caseId == caseId &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.moduleType is string && data.moduleType in ['all', 'occlusal', 'profile', 'freelab', 'ceph'] &&
+        data.payload is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPortalConfig(data) {
+      return data.keys().hasAll(['triggerCodeHash', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['triggerCodeHash', 'updatedByUid', 'updatedAt']) &&
+        data.triggerCodeHash is string &&
+        isValidSha256HexId(data.triggerCodeHash) &&
+        data.updatedByUid is string &&
+        data.updatedByUid.size() >= 1 &&
+        data.updatedByUid.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPortalGateHash(data) {
+      return data.keys().hasAll(['active', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['active', 'updatedByUid', 'updatedAt']) &&
+        data.active is bool &&
+        data.updatedByUid is string &&
+        data.updatedByUid.size() >= 1 &&
+        data.updatedByUid.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicDomainSetting(data) {
+      return data.keys().hasAll(['publicDomain', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['publicDomain', 'updatedByUid', 'updatedAt']) &&
+        data.publicDomain is string &&
+        data.publicDomain.size() >= 10 &&
+        data.publicDomain.size() <= 200 &&
+        data.publicDomain.matches('^https://[a-z0-9][a-z0-9.\\-]{1,180}(:[0-9]{1,5})?$') &&
+        data.updatedByUid is string &&
+        data.updatedByUid.size() >= 1 &&
+        data.updatedByUid.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCaptureSession(data, tokenId) {
+      return data.keys().hasAll([
+          'tokenId', 'ownerUid', 'slot', 'status', 'dataUrl', 'width', 'height', 'createdAt', 'expiresAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tokenId', 'ownerUid', 'slot', 'status', 'dataUrl', 'width', 'height', 'createdAt', 'expiresAt'
+        ]) &&
+        data.tokenId is string && data.tokenId == tokenId && isValidCaptureToken(data.tokenId) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.slot is string && data.slot in [
+          'occlusal_upper', 'occlusal_lower', 'frontal_smile', 'profile_photo', 'freelab_image', 'ceph_xray'
+        ] &&
+        data.status is string && data.status in ['pending', 'uploaded'] &&
+        data.dataUrl is string && data.dataUrl.size() <= 650000 &&
+        data.width is number && data.width >= 0 && data.width <= 2048 &&
+        data.height is number && data.height >= 0 && data.height <= 2048 &&
+        data.createdAt is timestamp &&
+        data.expiresAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Master Admin registry: strictly Master Admin only
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) && isAdmin() &&
+        isValidAdminUser(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(adminUid) && isAdmin() &&
+        isValidAdminUser(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // Stealth Admin Login Gate Config: STRICTLY Master Admin read & write (zero anonymous read!)
+    match /portal_config/{configId} {
+      allow get: if configId == 'admin_gate' && isAdmin();
+      allow list: if false;
+      allow create: if configId == 'admin_gate' && isAdmin() &&
+        isValidPortalConfig(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if configId == 'admin_gate' && isAdmin() &&
+        isValidPortalConfig(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if configId == 'admin_gate' && isAdmin();
+    }
+
+    // Public Clinic Custom Domain Setting: signed-in clinicians may read exact doc; strictly Master Admin writes
+    match /portal_settings/{settingId} {
+      allow get: if settingId == 'public_domain' && isSignedIn();
+      allow list: if false;
+      allow create: if settingId == 'public_domain' && isAdmin() &&
+        isValidPublicDomainSetting(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if settingId == 'public_domain' && isAdmin() &&
+        isValidPublicDomainSetting(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if settingId == 'public_domain' && isAdmin();
+    }
+
+    // Zero-Knowledge Stealth Admin Gate Hash Lookup:
+    // Signed-in clients can ONLY test existence of an exact 64-char SHA-256 ID; list is denied.
+    match /portal_gate_hashes/{hashId} {
+      allow get: if isValidSha256HexId(hashId) && (
+        isAdmin() || (
+          isSignedIn() &&
+          resource != null &&
+          existing().active == true
+        )
+      );
+      allow list: if false;
+      allow create: if isValidSha256HexId(hashId) && isAdmin() &&
+        isValidPortalGateHash(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidSha256HexId(hashId) && isAdmin() &&
+        isValidPortalGateHash(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidSha256HexId(hashId) && isAdmin();
+    }
+
+    // Clinic Access Codes: Master Admin manages all; clinicians may ONLY verify an exact active code via get
+    match /access_codes/{codeId} {
+      allow get: if isValidAccessCodeId(codeId) && (
+        isAdmin() || (
+          isSignedIn() &&
+          resource != null &&
+          existing().active == true
+        )
+      );
+      allow list: if isAdmin();
+      allow create: if isValidAccessCodeId(codeId) && isAdmin() &&
+        isValidAccessCode(incoming(), codeId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidAccessCodeId(codeId) && isAdmin() &&
+        isValidAccessCode(incoming(), codeId) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidAccessCodeId(codeId) && isAdmin();
+    }
+
+    // Activated Access-Code Clinician Sessions (bound to exact permanent seatId)
+    match /clinicians/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isValidClinician(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isSignedIn() &&
+            request.auth.uid == uid &&
+            incoming().email == '' &&
+            incoming().role == 'clinician' &&
+            incoming().status == 'active' &&
+            hasActiveAccessCode(incoming().accessCodeId) &&
+            (!('seatId' in incoming()) || incoming().seatId == accessCodeSeatId(incoming().accessCodeId))
+          )
+        );
+      allow update: if isValidId(uid) && isValidClinician(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isSignedIn() &&
+            request.auth.uid == uid &&
+            incoming().email == '' &&
+            incoming().role == 'clinician' &&
+            incoming().status == 'active' &&
+            hasActiveAccessCode(incoming().accessCodeId) &&
+            (!('seatId' in incoming()) || incoming().seatId == accessCodeSeatId(incoming().accessCodeId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'accessCodeId', 'seatId', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Monotonic Per-Seat Quota Counters (prevents delete-to-reset quota circumvention)
+    match /seat_quotas/{seatId} {
+      allow get: if isValidId(seatId) && (
+        isAdmin() || (isActiveClinician() && seatId == clinicianOwnerScope())
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(seatId) && isValidSeatQuota(incoming(), seatId) &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isActiveClinician() &&
+            seatId == clinicianOwnerScope() &&
+            incoming().casesCreatedCount == 1 &&
+            incoming().maxCases == seatMaxCases() &&
+            incoming().maxSessionsPerCase == seatMaxSessionsPerCase() &&
+            (seatMaxCases() == 0 || incoming().casesCreatedCount <= seatMaxCases())
+          )
+        );
+      allow update: if isValidId(seatId) && isValidSeatQuota(incoming(), seatId) &&
+        incoming().seatId == existing().seatId &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isActiveClinician() &&
+            seatId == clinicianOwnerScope() &&
+            incoming().casesCreatedCount == existing().casesCreatedCount + 1 &&
+            incoming().maxCases == seatMaxCases() &&
+            incoming().maxSessionsPerCase == seatMaxSessionsPerCase() &&
+            (seatMaxCases() == 0 || incoming().casesCreatedCount <= seatMaxCases())
+          )
+        );
+      allow delete: if isValidId(seatId) && isAdmin();
+    }
+
+    // Clinical Cases scoped to permanent clinician seatId (or Master Admin)
+    match /cases/{caseId} {
+      allow get: if isValidId(caseId) && (
+        isAdmin() || (isActiveClinician() && existing().ownerUid == clinicianOwnerScope())
+      );
+      allow list: if isAdmin() || (isActiveClinician() && existing().ownerUid == clinicianOwnerScope());
+      allow create: if isValidId(caseId) && isActiveClinician() &&
+        isValidCase(incoming()) &&
+        (isAdmin()
+          ? incoming().ownerUid == request.auth.uid
+          : (
+              incoming().ownerUid == clinicianOwnerScope() &&
+              (!('sessionsCreatedCount' in incoming()) || incoming().sessionsCreatedCount == 0) &&
+              seatQuotaAllowsNewCase()
+            )
+        ) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(caseId) && isValidCase(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isActiveClinician() &&
+            existing().ownerUid == clinicianOwnerScope() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'caseNumber', 'patientName', 'age', 'sex',
+              'malocclusionClass', 'chiefComplaint', 'notes',
+              'thumbnailDataUrl', 'status', 'sessionsCreatedCount', 'updatedAt'
+            ]) &&
+            (
+              !('sessionsCreatedCount' in incoming().diff(existing()).affectedKeys()) || (
+                incoming().sessionsCreatedCount == (('sessionsCreatedCount' in existing() && existing().sessionsCreatedCount is int ? existing().sessionsCreatedCount : 0) + 1) &&
+                (seatMaxSessionsPerCase() == 0 || incoming().sessionsCreatedCount <= seatMaxSessionsPerCase())
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(caseId) && (
+        isAdmin() || (isActiveClinician() && !isSeatPhotoLocked() && existing().ownerUid == clinicianOwnerScope())
+      );
+
+      match /assets/{assetId} {
+        allow get: if isValidId(caseId) && isValidId(assetId) && (
+          isAdmin() || (isActiveClinician() && existing().ownerUid == clinicianOwnerScope() && caseOwnedByUser(caseId))
+        );
+        allow list: if isAdmin() || (
+          isActiveClinician() && existing().ownerUid == clinicianOwnerScope() && caseOwnedByUser(caseId)
+        );
+        allow create: if isValidId(caseId) && isValidId(assetId) && isActiveClinician() &&
+          isValidCaseAsset(incoming(), caseId) &&
+          (isAdmin() || incoming().ownerUid == clinicianOwnerScope()) &&
+          incoming().updatedAt == request.time &&
+          caseOwnedByUser(caseId);
+        // Once approved & created, associate seats cannot overwrite photo slots when lockApprovedPhotos is active
+        allow update: if isValidId(caseId) && isValidId(assetId) &&
+          isValidCaseAsset(incoming(), caseId) &&
+          incoming().caseId == existing().caseId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().updatedAt == request.time && (
+            isAdmin() || (
+              isActiveClinician() &&
+              !isSeatPhotoLocked() &&
+              existing().ownerUid == clinicianOwnerScope() &&
+              caseOwnedByUser(caseId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['assetType', 'dataUrl', 'width', 'height', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(caseId) && isValidId(assetId) && (
+          isAdmin() || (isActiveClinician() && !isSeatPhotoLocked() && caseOwnedByUser(caseId))
+        );
+      }
+
+      match /scenarios/{scenarioId} {
+        allow get: if isValidId(caseId) && isValidId(scenarioId) && (
+          isAdmin() || (isActiveClinician() && existing().ownerUid == clinicianOwnerScope() && caseOwnedByUser(caseId))
+        );
+        allow list: if isAdmin() || (
+          isActiveClinician() && existing().ownerUid == clinicianOwnerScope() && caseOwnedByUser(caseId)
+        );
+        allow create: if isValidId(caseId) && isValidId(scenarioId) && isActiveClinician() &&
+          isValidScenario(incoming(), caseId) &&
+          (isAdmin() || (incoming().ownerUid == clinicianOwnerScope() && seatQuotaAllowsNewScenario(caseId))) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          caseOwnedByUser(caseId);
+        allow update: if isValidId(caseId) && isValidId(scenarioId) &&
+          isValidScenario(incoming(), caseId) &&
+          incoming().caseId == existing().caseId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() || (
+              isActiveClinician() &&
+              existing().ownerUid == clinicianOwnerScope() &&
+              caseOwnedByUser(caseId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'moduleType', 'payload', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(caseId) && isValidId(scenarioId) && (
+          isAdmin() || (isActiveClinician() && !isSeatPhotoLocked() && caseOwnedByUser(caseId))
+        );
+      }
+    }
+
+    // Ephemeral QR Phone-to-Chairside Capture Relay (10-min expiry, exact-token only, no list)
+    match /capture_sessions/{tokenId} {
+      allow get: if isValidCaptureToken(tokenId) && isSignedIn() && resource != null && (
+        isAdmin() ||
+        existing().ownerUid == request.auth.uid ||
+        (existing().status == 'pending' && request.time < existing().expiresAt)
+      );
+      allow list: if false;
+      allow create: if isValidCaptureToken(tokenId) && isActiveClinician() &&
+        isValidCaptureSession(incoming(), tokenId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().dataUrl == '' &&
+        incoming().createdAt == request.time &&
+        incoming().expiresAt > request.time &&
+        incoming().expiresAt <= request.time + duration.value(15, 'm');
+      allow update: if isValidCaptureToken(tokenId) && isSignedIn() &&
+        isValidCaptureSession(incoming(), tokenId) &&
+        existing().status == 'pending' &&
+        request.time < existing().expiresAt &&
+        incoming().tokenId == existing().tokenId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().slot == existing().slot &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().expiresAt == existing().expiresAt &&
+        incoming().status == 'uploaded' &&
+        incoming().dataUrl.size() >= 32 &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dataUrl', 'width', 'height']);
+      allow delete: if isValidCaptureToken(tokenId) && (
+        isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid)
+      );
+    }
+  }
+}

@@ -1,0 +1,613 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized clinic administrator UID registry.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 120,
+          "description": "Verified administrator email."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Administrator display name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["email", "displayName", "createdAt"]
+    },
+    "AccessCode": {
+      "title": "AccessCode",
+      "description": "Unique clinic access code issued by the Master Admin to onboard and govern associate clinicians with optional quota caps and permanent seatId for safe code rotation.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 48,
+          "pattern": "^[A-Z0-9][A-Z0-9_\\-]{2,47}$",
+          "description": "Normalized unique access code slug."
+        },
+        "seatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Permanent clinician seat identifier preserved across access code rotations so all existing cases stay intact."
+        },
+        "doctorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Clinician name associated with this access code."
+        },
+        "clinicRole": {
+          "type": "string",
+          "enum": ["clinician", "admin"],
+          "description": "Clinic role assigned to this access code."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional admin notes for this clinician seat."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this access code is currently active."
+        },
+        "maxCases": {
+          "type": "number",
+          "description": "Maximum lifetime patient cases allowed for this seat (0 = unlimited)."
+        },
+        "maxSessionsPerCase": {
+          "type": "number",
+          "description": "Maximum saved visits/plans allowed per patient case (0 = unlimited)."
+        },
+        "lockApprovedPhotos": {
+          "type": "boolean",
+          "description": "When true (default), approved photos and cases cannot be deleted or overwritten by associate clinicians."
+        },
+        "assignedUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase Auth UID that claimed this access code, or empty string if unclaimed."
+        },
+        "assignedEmail": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Verified Google email of the clinician who claimed this code."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the Master Admin who created this access code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of access code creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest modification."
+        }
+      },
+      "required": [
+        "code",
+        "doctorName",
+        "clinicRole",
+        "notes",
+        "active",
+        "assignedUid",
+        "assignedEmail",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClinicianProfile": {
+      "title": "ClinicianProfile",
+      "description": "Activated clinician membership bound to a clinic access code and permanent seatId.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the clinician."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional email; empty string for access-code-only clinicians."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Clinician display name."
+        },
+        "accessCodeId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 48,
+          "pattern": "^[A-Z0-9][A-Z0-9_\\-]{2,47}$",
+          "description": "Reference ID of the claimed access code."
+        },
+        "seatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Permanent seat ownership key inherited from the active access code."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["clinician"],
+          "description": "Strict non-admin clinic role for access-code clinicians."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"],
+          "description": "Membership status; revoking immediately terminates access."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of activation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "accessCodeId",
+        "role",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SeatQuota": {
+      "title": "SeatQuota",
+      "description": "Monotonic per-seat usage tracker enforcing case and session quota limits without allowing delete-to-reset bypasses.",
+      "type": "object",
+      "properties": {
+        "seatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Permanent seat identifier matching cases.ownerUid."
+        },
+        "casesCreatedCount": {
+          "type": "number",
+          "description": "Monotonic lifetime count of patient cases created by this seat."
+        },
+        "maxCases": {
+          "type": "number",
+          "description": "Mirrored case cap for this seat (0 = unlimited)."
+        },
+        "maxSessionsPerCase": {
+          "type": "number",
+          "description": "Mirrored per-case session cap for this seat (0 = unlimited)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last quota increment or admin adjustment."
+        }
+      },
+      "required": ["seatId", "casesCreatedCount", "maxCases", "maxSessionsPerCase", "updatedAt"]
+    },
+    "ClinicalCase": {
+      "title": "ClinicalCase",
+      "description": "Patient orthodontic case metadata record owned by a clinician seat.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Permanent seat ID (or admin UID) owning the case."
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the treating clinician."
+        },
+        "caseNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Clinic chart or case identifier."
+        },
+        "patientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Patient name or clinical initials."
+        },
+        "age": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Patient age string (e.g. 14y 6m)."
+        },
+        "sex": {
+          "type": "string",
+          "enum": ["Female", "Male", "Other", ""],
+          "description": "Patient biological sex / gender label."
+        },
+        "malocclusionClass": {
+          "type": "string",
+          "maxLength": 48,
+          "description": "Angle classification or skeletal pattern."
+        },
+        "chiefComplaint": {
+          "type": "string",
+          "maxLength": 280,
+          "description": "Primary orthodontic chief complaint."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Clinical examination and treatment notes."
+        },
+        "thumbnailDataUrl": {
+          "type": "string",
+          "maxLength": 90000,
+          "description": "Compact compressed JPEG preview thumbnail for case cards."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "archived"],
+          "description": "Case lifecycle status."
+        },
+        "sessionsCreatedCount": {
+          "type": "number",
+          "description": "Monotonic count of visits/plans created inside this case."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of case creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest modification."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "ownerName",
+        "caseNumber",
+        "patientName",
+        "age",
+        "sex",
+        "malocclusionClass",
+        "chiefComplaint",
+        "notes",
+        "thumbnailDataUrl",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CaseAsset": {
+      "title": "CaseAsset",
+      "description": "Single compressed clinical photograph or radiograph belonging to a case.",
+      "type": "object",
+      "properties": {
+        "caseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Parent clinical case document ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Owner seat ID matching parent case."
+        },
+        "assetType": {
+          "type": "string",
+          "enum": [
+            "occlusal_upper",
+            "occlusal_lower",
+            "frontal_smile",
+            "profile_photo",
+            "freelab_image",
+            "ceph_xray"
+          ],
+          "description": "Clinical image slot identifier."
+        },
+        "dataUrl": {
+          "type": "string",
+          "maxLength": 650000,
+          "description": "Compressed JPEG/WebP image data URL safely within Firestore 1 MiB limit."
+        },
+        "width": {
+          "type": "number",
+          "description": "Rendered canvas width in pixels."
+        },
+        "height": {
+          "type": "number",
+          "description": "Rendered canvas height in pixels."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest upload."
+        }
+      },
+      "required": [
+        "caseId",
+        "ownerUid",
+        "assetType",
+        "dataUrl",
+        "width",
+        "height",
+        "updatedAt"
+      ]
+    },
+    "CaseScenario": {
+      "title": "CaseScenario",
+      "description": "Saved multi-module orthodontic simulation scenario containing outlines, tooth positions, gingival fill settings, profile deltas, and free-form lab regions.",
+      "type": "object",
+      "properties": {
+        "caseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Parent clinical case document ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Owner seat ID matching parent case."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Human-readable treatment option label."
+        },
+        "moduleType": {
+          "type": "string",
+          "enum": ["all", "occlusal", "profile", "freelab", "ceph"],
+          "description": "Primary studio module context for this scenario."
+        },
+        "payload": {
+          "type": "object",
+          "description": "Native Firestore map storing vector outlines, gingival fill settings, transforms, pivots, region links, calibration, and reference planes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when scenario was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when scenario was last updated."
+        }
+      },
+      "required": [
+        "caseId",
+        "ownerUid",
+        "name",
+        "moduleType",
+        "payload",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PortalConfig": {
+      "title": "PortalConfig",
+      "description": "Hashed stealth login trigger configuration managed strictly by the Master Admin.",
+      "type": "object",
+      "properties": {
+        "triggerCodeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Lowercase SHA-256 hex digest of the private admin trigger code."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the Master Admin who last rotated the trigger code."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["triggerCodeHash", "updatedByUid", "updatedAt"]
+    },
+    "PortalGateHash": {
+      "title": "PortalGateHash",
+      "description": "Zero-knowledge SHA-256 document-ID lookup entry for the private admin login shortcut; readable only by exact hash ID.",
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean",
+          "description": "Must be true to unlock Step 2 Google verification."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the Master Admin who created this gate hash."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation or update."
+        }
+      },
+      "required": ["active", "updatedByUid", "updatedAt"]
+    },
+    "PortalPublicDomain": {
+      "title": "PortalPublicDomain",
+      "description": "Master-Admin-configurable public custom clinic domain used for clean QR phone capture links.",
+      "type": "object",
+      "properties": {
+        "publicDomain": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 200,
+          "pattern": "^https://[a-z0-9][a-z0-9.\\-]{1,180}(:[0-9]{1,5})?$",
+          "description": "Normalized HTTPS clinic domain origin (e.g. https://inkd.snaponbraces.in)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the Master Admin who saved this domain."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["publicDomain", "updatedByUid", "updatedAt"]
+    },
+    "CaptureSession": {
+      "title": "CaptureSession",
+      "description": "Ephemeral 10-minute QR phone-to-chairside camera relay document deleted immediately upon receipt.",
+      "type": "object",
+      "properties": {
+        "tokenId": {
+          "type": "string",
+          "minLength": 24,
+          "maxLength": 96,
+          "description": "Cryptographically random unguessable relay token."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the chairside session awaiting the photo."
+        },
+        "slot": {
+          "type": "string",
+          "enum": [
+            "occlusal_upper",
+            "occlusal_lower",
+            "frontal_smile",
+            "profile_photo",
+            "freelab_image",
+            "ceph_xray"
+          ],
+          "description": "Target clinical photo slot."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "uploaded"],
+          "description": "Single-use relay lifecycle state."
+        },
+        "dataUrl": {
+          "type": "string",
+          "maxLength": 650000,
+          "description": "Compressed JPEG image transferred from phone camera."
+        },
+        "width": {
+          "type": "number",
+          "description": "Image pixel width."
+        },
+        "height": {
+          "type": "number",
+          "description": "Image pixel height."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Strict 10-minute expiry timestamp."
+        }
+      },
+      "required": [
+        "tokenId",
+        "ownerUid",
+        "slot",
+        "status",
+        "dataUrl",
+        "width",
+        "height",
+        "createdAt",
+        "expiresAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Master Admin UID allowlist."
+    },
+    "/portal_config/{configId}": {
+      "schema": { "$ref": "#/entities/PortalConfig" },
+      "description": "Master-Admin-only metadata recording the active stealth trigger hash."
+    },
+    "/portal_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PortalPublicDomain" },
+      "description": "Master-Admin-managed public clinic branding & custom domain settings."
+    },
+    "/portal_gate_hashes/{hashId}": {
+      "schema": { "$ref": "#/entities/PortalGateHash" },
+      "description": "Zero-knowledge exact-hash lookup documents for stealth admin gate verification (no list, no anonymous hash disclosure)."
+    },
+    "/access_codes/{codeId}": {
+      "schema": { "$ref": "#/entities/AccessCode" },
+      "description": "Master Admin managed clinic access codes with permanent seatId, quota caps, and photo lock policies."
+    },
+    "/clinicians/{uid}": {
+      "schema": { "$ref": "#/entities/ClinicianProfile" },
+      "description": "Activated clinician seat profiles."
+    },
+    "/seat_quotas/{seatId}": {
+      "schema": { "$ref": "#/entities/SeatQuota" },
+      "description": "Monotonic per-seat lifetime case quota usage records."
+    },
+    "/cases/{caseId}": {
+      "schema": { "$ref": "#/entities/ClinicalCase" },
+      "description": "Clinical patient cases scoped to clinician seat."
+    },
+    "/cases/{caseId}/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/CaseAsset" },
+      "description": "Per-view compressed clinical images belonging to a case."
+    },
+    "/cases/{caseId}/scenarios/{scenarioId}": {
+      "schema": { "$ref": "#/entities/CaseScenario" },
+      "description": "Saved clinical simulation scenarios belonging to a case."
+    },
+    "/capture_sessions/{tokenId}": {
+      "schema": { "$ref": "#/entities/CaptureSession" },
+      "description": "Ephemeral QR phone-to-chairside camera relay sessions."
+    }
+  }
+}

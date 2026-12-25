@@ -1,0 +1,8 @@
+{
+  "name": "Remix inKD Chairside Simulator",
+  "description": "Tablet-first orthodontic chairside simulator featuring 2D occlusal tooth segmentation and arch alignment, lateral profile morphing, free-form clinical sketch lab, and composite cephalometric analysis with multi-scenario VTO simulation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

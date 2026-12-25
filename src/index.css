@@ -1,0 +1,632 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --surface-app: #f4f7fb;
+  --surface-header-top: #ffffff;
+  --surface-header-bottom: #f8fafc;
+  --surface-stage-center: #edf2f8;
+  --surface-stage-edge: #e2eaf3;
+  --surface-hud-top: rgba(255, 255, 255, 0.96);
+  --surface-hud-bottom: rgba(248, 250, 252, 0.98);
+  --surface-drawer-top: rgba(255, 255, 255, 0.98);
+  --surface-drawer-bottom: rgba(248, 250, 252, 0.99);
+  --surface-ribbon: rgba(255, 255, 255, 0.94);
+  --surface-tooltip-top: rgba(15, 23, 42, 0.96);
+  --surface-tooltip-bottom: rgba(15, 23, 42, 0.98);
+  --ink-primary: #0f172a;
+  --border-hud: rgba(15, 23, 42, 0.14);
+  --border-ribbon: rgba(15, 23, 42, 0.12);
+  --shadow-hud: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.08);
+  --shadow-drawer: 0 16px 40px rgba(15, 23, 42, 0.16);
+  --shadow-ribbon: 0 8px 22px rgba(15, 23, 42, 0.09);
+  --slider-track-start: rgba(100, 116, 139, 0.28);
+  --slider-track-end: rgba(100, 116, 139, 0.42);
+  --slider-thumb-border: #ffffff;
+  --slider-thumb-shadow: 0 2px 6px rgba(15, 23, 42, 0.28);
+  --scrollbar-thumb: rgba(100, 116, 139, 0.35);
+}
+
+.dark {
+  --surface-app: #05080f;
+  --surface-header-top: #0d1424;
+  --surface-header-bottom: #080d18;
+  --surface-stage-center: rgba(24, 38, 64, 0.34);
+  --surface-stage-edge: #05080f;
+  --surface-hud-top: rgba(13, 21, 38, 0.92);
+  --surface-hud-bottom: rgba(7, 11, 21, 0.95);
+  --surface-drawer-top: rgba(12, 19, 35, 0.95);
+  --surface-drawer-bottom: rgba(8, 12, 23, 0.97);
+  --surface-ribbon: rgba(9, 15, 28, 0.88);
+  --surface-tooltip-top: rgba(13, 23, 42, 0.96);
+  --surface-tooltip-bottom: rgba(7, 12, 24, 0.97);
+  --ink-primary: #f1f5f9;
+  --border-hud: rgba(255, 255, 255, 0.16);
+  --border-ribbon: rgba(255, 255, 255, 0.13);
+  --shadow-hud: 0 18px 46px rgba(0, 0, 0, 0.78), 0 2px 10px rgba(0, 0, 0, 0.45);
+  --shadow-drawer: 0 22px 56px rgba(0, 0, 0, 0.82);
+  --shadow-ribbon: 0 10px 30px rgba(0, 0, 0, 0.52);
+  --slider-track-start: rgba(148, 163, 184, 0.28);
+  --slider-track-end: rgba(148, 163, 184, 0.4);
+  --slider-thumb-border: #05080f;
+  --slider-thumb-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.24);
+}
+
+html[data-text-scale="large"] {
+  font-size: 112%;
+}
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--surface-app);
+    color: var(--ink-primary);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  button,
+  a,
+  select {
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #0284c7;
+    outline-offset: 2px;
+  }
+
+  .dark button:focus-visible,
+  .dark a:focus-visible,
+  .dark input:focus-visible,
+  .dark select:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+  }
+}
+
+/* Calibrated clinical studio backdrop behind intraoral photos & radiographs */
+.studio-stage-bg {
+  background: radial-gradient(
+    ellipse 85% 75% at 50% 48%,
+    var(--surface-stage-center) 0%,
+    var(--surface-stage-edge) 100%
+  );
+}
+
+/* Swift compositor-only stage reveal on studio mode switch (<= 160ms) */
+@keyframes stageFadeIn {
+  from {
+    opacity: 0.25;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-stage-in {
+  animation: stageFadeIn 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Unified High-Contrast Chairside HUD Surfaces (Clinical Daylight & Studio Dark) */
+.chairside-hud-glass {
+  background: linear-gradient(
+    180deg,
+    var(--surface-hud-top) 0%,
+    var(--surface-hud-bottom) 100%
+  );
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border: 1px solid var(--border-hud);
+  box-shadow: var(--shadow-hud);
+}
+
+.chairside-drawer-glass {
+  background: linear-gradient(
+    180deg,
+    var(--surface-drawer-top) 0%,
+    var(--surface-drawer-bottom) 100%
+  );
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  border: 1px solid var(--border-hud);
+  box-shadow: var(--shadow-drawer);
+}
+
+.chairside-ribbon-glass {
+  background: var(--surface-ribbon);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--border-ribbon);
+  box-shadow: var(--shadow-ribbon);
+}
+
+@keyframes hudRiseIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-hud-rise {
+  animation: hudRiseIn 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+}
+
+/* Sleek ultra-thin clinical scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(2, 132, 199, 0.55);
+}
+
+/* Calibrated clinical range slider for mouse, thumb, and stylus precision */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  height: 28px;
+  touch-action: pan-x;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--slider-track-start) 0%,
+    var(--slider-track-end) 100%
+  );
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #38bdf8 0%, #0284c7 65%, #0369a1 100%);
+  border: 2px solid var(--slider-thumb-border);
+  margin-top: -7.5px;
+  box-shadow: var(--slider-thumb-shadow), 0 0 0 1px rgba(2, 132, 199, 0.35);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms ease;
+}
+
+input[type="range"]:hover::-webkit-slider-thumb {
+  box-shadow: var(--slider-thumb-shadow), 0 0 0 3px rgba(2, 132, 199, 0.22);
+}
+
+input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(1.12);
+  box-shadow: var(--slider-thumb-shadow), 0 0 0 4px rgba(2, 132, 199, 0.32);
+}
+
+input[type="range"].accent-emerald-600::-webkit-slider-thumb,
+input[type="range"].accent-emerald-400::-webkit-slider-thumb {
+  background: linear-gradient(145deg, #34d399 0%, #059669 65%, #047857 100%);
+  box-shadow: var(--slider-thumb-shadow), 0 0 0 1px rgba(5, 150, 105, 0.4);
+}
+input[type="range"].accent-violet-600::-webkit-slider-thumb,
+input[type="range"].accent-violet-400::-webkit-slider-thumb {
+  background: linear-gradient(145deg, #a78bfa 0%, #7c3aed 65%, #6d28d9 100%);
+  box-shadow: var(--slider-thumb-shadow), 0 0 0 1px rgba(124, 58, 237, 0.42);
+}
+input[type="range"].accent-amber-600::-webkit-slider-thumb,
+input[type="range"].accent-amber-400::-webkit-slider-thumb {
+  background: linear-gradient(145deg, #fbbf24 0%, #d97706 65%, #b45309 100%);
+  box-shadow: var(--slider-thumb-shadow), 0 0 0 1px rgba(217, 119, 6, 0.42);
+}
+input[type="range"].accent-rose-600::-webkit-slider-thumb,
+input[type="range"].accent-rose-400::-webkit-slider-thumb {
+  background: linear-gradient(145deg, #fb7185 0%, #e11d48 65%, #be123c 100%);
+  box-shadow: var(--slider-thumb-shadow), 0 0 0 1px rgba(225, 29, 72, 0.42);
+}
+
+/* Clinical Tooltip Spring Micro-Animations & Tactile Icon Feedback */
+.clinical-tooltip-surface {
+  background: linear-gradient(
+    180deg,
+    var(--surface-tooltip-top) 0%,
+    var(--surface-tooltip-bottom) 100%
+  );
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  border: 1px solid rgba(125, 211, 252, 0.25);
+  box-shadow:
+    0 14px 36px rgba(15, 23, 42, 0.36),
+    0 2px 10px rgba(15, 23, 42, 0.22);
+}
+
+@keyframes clinicalTooltipInTop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes clinicalTooltipInBottom {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes clinicalTooltipInLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(6px, 0, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes clinicalTooltipInRight {
+  from {
+    opacity: 0;
+    transform: translate3d(-6px, 0, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-tooltip-top {
+  animation: clinicalTooltipInTop 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-tooltip-bottom {
+  animation: clinicalTooltipInBottom 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-tooltip-left {
+  animation: clinicalTooltipInLeft 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-tooltip-right {
+  animation: clinicalTooltipInRight 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-tooltip-warm {
+  animation-duration: 110ms;
+}
+
+.clinical-icon-btn {
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.clinical-icon-btn svg {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  .clinical-icon-btn:not(:disabled):hover svg {
+    transform: scale(1.08);
+  }
+}
+
+.clinical-icon-btn:not(:disabled):active svg {
+  transform: scale(0.94);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* Dedicated in-DOM print sheet for reliable Print / Save PDF across Desktop, Tablet & Mobile */
+#inkd-print-sheet {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 11mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #root {
+    display: none !important;
+  }
+
+  #inkd-print-sheet {
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Plus Jakarta Sans", Helvetica, Arial, sans-serif;
+    line-height: 1.45;
+  }
+
+  #inkd-print-sheet .rep-head {
+    border-bottom: 2px solid #0f172a;
+    padding-bottom: 10px;
+    margin-bottom: 14px;
+  }
+
+  #inkd-print-sheet .brand-lockup {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  #inkd-print-sheet .brand-logo {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    object-fit: cover;
+    flex-shrink: 0;
+    border: 1px solid rgba(15, 23, 42, 0.14);
+  }
+
+  #inkd-print-sheet .brand-title {
+    margin: 0;
+    font-size: 19px;
+    color: #0f172a;
+  }
+
+  #inkd-print-sheet .brand-sub {
+    font-size: 11.5px;
+    color: #475569;
+    margin-top: 2px;
+  }
+
+  #inkd-print-sheet .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px 14px;
+    padding: 10px 12px;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    margin-bottom: 14px;
+    font-size: 12px;
+  }
+
+  #inkd-print-sheet .meta-label {
+    font-size: 10px;
+    color: #475569;
+    display: block;
+  }
+
+  #inkd-print-sheet .meta-val {
+    font-weight: 600;
+    color: #0f172a;
+  }
+
+  #inkd-print-sheet .summary-box {
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    break-inside: avoid;
+  }
+
+  #inkd-print-sheet .summary-box h2 {
+    margin: 0 0 6px;
+    font-size: 13px;
+    color: #0c4a6e;
+  }
+
+  #inkd-print-sheet .summary-box ul {
+    margin: 0;
+    padding-left: 16px;
+    font-size: 12px;
+  }
+
+  #inkd-print-sheet .compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  #inkd-print-sheet .ceph-figure {
+    margin: 0 0 14px;
+    padding: 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #060a12;
+    text-align: center;
+    break-inside: avoid;
+  }
+
+  #inkd-print-sheet .fig-badge {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    color: #e2e8f0;
+    background: #0f172a;
+    border: 1px solid #475569;
+    padding: 2px 8px;
+    border-radius: 5px;
+    margin-bottom: 6px;
+  }
+
+  #inkd-print-sheet .ceph-figure img {
+    max-width: 100%;
+    max-height: 290px;
+    object-fit: contain;
+    margin: 0 auto;
+    display: block;
+    border-radius: 4px;
+  }
+
+  #inkd-print-sheet .ceph-figure figcaption {
+    margin-top: 6px;
+    font-size: 10.5px;
+    color: #cbd5e1;
+  }
+
+  #inkd-print-sheet .sec {
+    margin-top: 14px;
+  }
+
+  #inkd-print-sheet .sec h3 {
+    margin: 0 0 6px;
+    font-size: 13.5px;
+    color: #0f172a;
+    border-bottom: 1px solid #cbd5e1;
+    padding-bottom: 3px;
+    break-after: avoid;
+  }
+
+  #inkd-print-sheet table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+  }
+
+  #inkd-print-sheet th,
+  #inkd-print-sheet td {
+    border: 1px solid #cbd5e1;
+    padding: 4px 6px;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  #inkd-print-sheet th {
+    background: #f1f5f9;
+    font-weight: 600;
+    color: #334155;
+  }
+
+  #inkd-print-sheet tr {
+    break-inside: avoid;
+  }
+
+  #inkd-print-sheet .mono {
+    font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  #inkd-print-sheet .muted {
+    color: #475569;
+  }
+
+  #inkd-print-sheet .v-high {
+    color: #b91c1c;
+    font-weight: 600;
+  }
+
+  #inkd-print-sheet .v-low {
+    color: #1d4ed8;
+    font-weight: 600;
+  }
+
+  #inkd-print-sheet .v-borderline {
+    color: #b45309;
+    font-weight: 600;
+  }
+
+  #inkd-print-sheet .v-norm {
+    color: #15803d;
+    font-weight: 600;
+  }
+
+  #inkd-print-sheet .v-na {
+    color: #94a3b8;
+  }
+
+  #inkd-print-sheet .d-improved {
+    color: #15803d;
+    font-weight: 600;
+  }
+
+  #inkd-print-sheet .d-neutral {
+    color: #475569;
+    font-weight: 500;
+  }
+
+  #inkd-print-sheet .d-worsened {
+    color: #b45309;
+    font-weight: 600;
+  }
+
+  #inkd-print-sheet .notes-box {
+    margin-top: 14px;
+    padding: 10px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #f8fafc;
+    font-size: 11.5px;
+    white-space: pre-wrap;
+    break-inside: avoid;
+  }
+
+  #inkd-print-sheet footer {
+    margin-top: 16px;
+    padding-top: 8px;
+    border-top: 1px solid #cbd5e1;
+    font-size: 10px;
+    color: #475569;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+}
